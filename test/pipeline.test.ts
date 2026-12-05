@@ -4,7 +4,13 @@ import { extrairTexto } from '../src/lib/pdf';
 import { processarTexto } from '../src/lib/pipeline';
 import { SemesterCalendar, SourceInfo } from '../src/lib/types';
 
-const src = (year: number): SourceInfo => ({ resolution: '', url: 'fixture', sha256: '', year, fetchedAt: '' });
+const src = (year: number): SourceInfo => ({
+  resolution: '',
+  url: `https://dae.ufsc.br/files/calendario-${year}.pdf`,
+  sha256: '',
+  year,
+  fetchedAt: '',
+});
 const texto = (year: number) => Bun.file(`${import.meta.dir}/fixtures/calendario-${year}.txt`).text();
 const pick = (cals: SemesterCalendar[], semester: string, campus: string) =>
   cals.find((c) => c.semester === semester && c.campus === campus)!;

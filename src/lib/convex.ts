@@ -23,6 +23,7 @@ export async function enviarCalendariosParaConvex(
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${chave}` },
           body: JSON.stringify(c),
+          redirect: 'error',
           signal: AbortSignal.timeout(60_000),
         });
         if (!res.ok) {
@@ -39,9 +40,23 @@ export async function enviarCalendariosParaConvex(
   return calendars.length;
 }
 
+function assertHttpsBaseUrl(rawUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`CONVEX_SITE_URL inválida: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`CONVEX_SITE_URL deve usar HTTPS (recebido: ${parsed.protocol})`);
+  }
+  return parsed.toString().replace(/\/$/, '');
+}
+
 function convexSiteUrls(): string[] {
   return (process.env.CONVEX_SITE_URL ?? '')
     .split(',')
-    .map((url) => url.trim().replace(/\/$/, ''))
-    .filter(Boolean);
+    .map((url) => url.trim())
+    .filter(Boolean)
+    .map((url) => assertHttpsBaseUrl(url));
 }

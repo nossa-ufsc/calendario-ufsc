@@ -7,7 +7,7 @@
 // PRIMEIRA ocorrência do ano é a mais recente.
 
 import * as cheerio from 'cheerio';
-import { fetchHtml } from './http';
+import { fetchHtml, validarUrlUfsc } from './http';
 
 export const DAE_URL = 'https://dae.ufsc.br/calendario-academico-de-graduacao/';
 
@@ -34,8 +34,14 @@ export function extrairListagem(html: string, baseUrl = DAE_URL): CalendarioList
     if (/Suplementar|Excepcional|Campus/i.test(texto)) return;
     const year = Number(m[1]);
     if (vistos.has(year)) return;
+    let url: string;
+    try {
+      url = validarUrlUfsc(href, { baseUrl, upgradeHttp: true });
+    } catch {
+      return;
+    }
     vistos.add(year);
-    out.push({ year, url: new URL(href, baseUrl).toString(), titulo: texto });
+    out.push({ year, url, titulo: texto });
   });
   return out.sort((a, b) => b.year - a.year);
 }

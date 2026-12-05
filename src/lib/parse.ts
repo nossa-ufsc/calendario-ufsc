@@ -60,13 +60,19 @@ export function campusPorNome(texto: string): Campus | null {
   return null;
 }
 
-/** Normaliza o texto extraído: colapsa espaços, unifica travessões e remove espaços perdidos dentro de anos ("202 5"). */
+const RE_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/g;
+
+export function limparCaracteresControle(texto: string): string {
+  return texto.replace(RE_CONTROL_CHARS, '');
+}
+
+/** Normaliza o texto extraído: colapsa espaços, unifica travessões, remove caracteres de controle e espaços perdidos dentro de anos ("202 5"). */
 export function normalizarTexto(texto: string): string[] {
   return texto
-    .replace(/ /g, ' ')
+    .replace(/\u00a0/g, ' ')
     .replace(/[–—]/g, '–')
     .split(/\r?\n/)
-    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .map((l) => limparCaracteresControle(l).replace(/\s+/g, ' ').trim())
     .map((l) => l.replace(/\b(20\d) (\d)\b/g, '$1$2').replace(/\b(20\d) (\d\.\d)\b/g, '$1$2'))
     .filter((l) => l.length > 0);
 }

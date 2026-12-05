@@ -1,6 +1,7 @@
 // Monta os registros finais (semestre × campus) a partir do parse bruto.
 
-import { addDays, iso, semanasCobertas, weekday } from './dates';
+import { addDays, diasNoMes, iso, isValidIsoDate, semanasCobertas, weekday } from './dates';
+import { limparCaracteresControle } from './parse';
 import { chaveMes, simularDiasLetivos } from './simulate';
 import {
   CAMPI,
@@ -21,7 +22,29 @@ export interface SemesterShape {
   endMonth: MonthTable;
 }
 
+function isoValido(year: number, month: number, day: number, contexto: string): string {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    throw new Error(`${contexto}: data inválida (${year}-${month}-${day})`);
+  }
+  if (month < 1 || month > 12 || day < 1 || day > diasNoMes(year, month)) {
+    throw new Error(`${contexto}: data inexistente (${year}-${month}-${day})`);
+  }
+  const value = iso(year, month, day);
+  if (!isValidIsoDate(value)) {
+    throw new Error(`${contexto}: data inválida (${value})`);
+  }
+  return value;
+}
+
 export function semestresDoParse(parsed: ParsedCalendar): SemesterShape[] {
+  for (const m of parsed.months) {
+    if (m.year < parsed.year - 1 || m.year > parsed.year + 1) {
+      throw new Error(`Ano fora do intervalo permitido para ${parsed.year}: ${m.month}/${m.year}`);
+    }
+    if (m.month < 1 || m.month > 12) {
+      throw new Error(`Mês inválido na tabela: ${m.month}/${m.year}`);
+    }
+  }
   const out: SemesterShape[] = [];
   for (const ordinal of [1, 2] as const) {
     const semester = `${parsed.year}.${ordinal}`;
@@ -59,11 +82,15 @@ function anchorFor(parsed: ParsedCalendar, ordinal: 1 | 2, kind: 'start' | 'end'
  * on-line depois dela). Sem nenhum antes do início, o primeiro logo depois.
  */
 export function dataResultadoMatricula(parsed: ParsedCalendar, startDate: string): string | null {
-  const datas = parsed.enrollmentResults.map((r) => {
-    // Resultado sai depois do fim do período de ajustes: dia menor → mês seguinte.
-    const mes = r.day >= r.adjustmentLastDay ? r.adjustmentMonth : r.adjustmentMonth + 1;
-    return mes > 12 ? iso(parsed.year + 1, mes - 12, r.day) : iso(parsed.year, mes, r.day);
-  });
+  const datas = parsed.enrollmentResults
+    .map((r) => {
+      // Resultado sai depois do fim do período de ajustes: dia menor → mês seguinte.
+      const mes = r.day >= r.adjustmentLastDay ? r.adjustmentMonth : r.adjustmentMonth + 1;
+      const year = mes > 12 ? parsed.year + 1 : parsed.year;
+      const month = mes > 12 ? mes - 12 : mes;
+      return iso(year, month, r.day);
+    })
+    .filter((d) => isValidIsoDate(d));
   const antes = datas.filter((d) => d >= addDays(startDate, -60) && d <= startDate).sort();
   if (antes.length > 0) return antes[antes.length - 1];
   const depois = datas.filter((d) => d > startDate && d <= addDays(startDate, 14)).sort();
@@ -96,27 +123,30 @@ export function montarCalendarios(
       if (!start) throw new Error(`${shape.semester}/${campus}: início do período letivo não encontrado`);
       if (!end) throw new Error(`${shape.semester}/${campus}: término do período letivo não encontrado`);
 
-      const startDate = iso(shape.startMonth.year, shape.startMonth.month, start.day);
-      const endDate = iso(shape.endMonth.year, shape.endMonth.month, end.day);
+      const where = `${shape.semester}/${campus}`;
+      const startDate = isoValido(shape.startMonth.year, shape.startMonth.month, start.day, `${where} início`);
+      const endDate = isoValido(shape.endMonth.year, shape.endMonth.month, end.day, `${where} término`);
 
       const holidays: DatedLabel[] = [];
       const nonClassDays: DatedLabel[] = [];
       for (const m of shape.months) {
         for (const h of m.holidays) {
           if (h.campus && h.campus !== campus) continue;
-          const date = iso(m.year, m.month, h.day);
-          if (date >= startDate && date <= endDate) holidays.push({ date, label: h.label });
+          const date = isoValido(m.year, m.month, h.day, `${where} feriado`);
+          const label = limparCaracteresControle(h.label).trim();
+          if (date >= startDate && date <= endDate) holidays.push({ date, label });
         }
         for (const d of m.nonClassDays) {
-          const date = iso(m.year, m.month, d.day);
-          if (date >= startDate && date <= endDate) nonClassDays.push({ date, label: d.label });
+          const date = isoValido(m.year, m.month, d.day, `${where} dia não letivo`);
+          const label = limparCaracteresControle(d.label).trim();
+          if (date >= startDate && date <= endDate) nonClassDays.push({ date, label });
         }
       }
       if (opts.vestibularNaoLetivo && shape.ordinal === 2) {
         // O vestibular cai no último mês do 2º semestre (dezembro).
         for (const dias of parsed.vestibular) {
           for (const day of dias) {
-            const date = iso(shape.endMonth.year, shape.endMonth.month, day);
+            const date = isoValido(shape.endMonth.year, shape.endMonth.month, day, `${where} vestibular`);
             if (date >= startDate && date <= endDate) nonClassDays.push({ date, label: 'Vestibular UFSC' });
           }
         }
@@ -145,19 +175,28 @@ export function montarCalendarios(
       }
 
       const rec = parsed.recoveries[idx];
-      const recoveryStart = rec ? iso(shape.endMonth.year, shape.endMonth.month, rec.day1) : null;
-      const recoveryEnd = rec ? iso(shape.endMonth.year, shape.endMonth.month, rec.day2) : null;
+      const recoveryStart = rec
+        ? isoValido(shape.endMonth.year, shape.endMonth.month, rec.day1, `${where} início recuperação`)
+        : null;
+      const recoveryEnd = rec
+        ? isoValido(shape.endMonth.year, shape.endMonth.month, rec.day2, `${where} fim recuperação`)
+        : null;
       // Recesso: normalmente o dia seguinte ao término. Se o dia declarado não couber
       // logo após o término deste campus (ex.: Blumenau/2025.2 terminou depois dos
       // demais e o recesso declarado "exceto Blumenau" não vale para ele), usa término+1.
       const recessoDia = parsed.recesses[idx];
       let recessStart: string = addDays(endDate, 1);
       if (recessoDia !== undefined) {
-        const candidatos = [iso(shape.endMonth.year, shape.endMonth.month, recessoDia)];
+        const candidatos: string[] = [];
+        if (recessoDia >= 1 && recessoDia <= diasNoMes(shape.endMonth.year, shape.endMonth.month)) {
+          candidatos.push(iso(shape.endMonth.year, shape.endMonth.month, recessoDia));
+        }
         {
           const y = shape.endMonth.month === 12 ? shape.endMonth.year + 1 : shape.endMonth.year;
           const m = shape.endMonth.month === 12 ? 1 : shape.endMonth.month + 1;
-          candidatos.push(iso(y, m, recessoDia));
+          if (recessoDia >= 1 && recessoDia <= diasNoMes(y, m)) {
+            candidatos.push(iso(y, m, recessoDia));
+          }
         }
         const ok = candidatos.find((c) => c >= endDate && c <= addDays(endDate, 3));
         if (ok) recessStart = ok;
